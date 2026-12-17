@@ -2,13 +2,13 @@
 /**
  * Tasks Controller
  *
- * Manages task records with full CRUD operations.
+ * Manages task records with full CRUD operations and priority ordering.
  */
 class Tasks extends Trongate {
 
     private int $default_limit = 20;
     private array $per_page_options = [10, 20, 50, 100];
-    
+
     /**
      * Default entry point - redirects to manage page
      *
@@ -21,7 +21,7 @@ class Tasks extends Trongate {
     /**
      * Display paginated list of tasks.
      *
-     * Shows records in a table with pagination controls. Includes
+     * Shows records in priority order with pagination controls. Includes
      * dropdown for selecting number of records per page.
      *
      * @return void
@@ -29,46 +29,164 @@ class Tasks extends Trongate {
     public function manage(): void {
         $this->trongate_security->make_sure_allowed();
 
-        $search_query = $_GET['search_query'] ?? '';
-        $search_column = $_GET['search_column'] ?? '';
+        $page = max(1, segment(3, 'int'));
+        $table_data = $this->get_table_data($page);
 
-        // Validate column against known searchable columns.
+        $data = [
+            'table_html' => $this->view('table', $table_data, true),
+            'search_query' => $table_data['search_query'],
+            'search_column' => $table_data['search_column'],
+            'search_active' => $table_data['search_active'],
+            'show_search_button' => ((count($table_data['rows']) > 9) || $table_data['search_active']),
+            'view_module' => 'tasks',
+            'view_file' => 'manage'
+        ];
+
+        $this->templates->admin($data);
+    }
+
+    /**
+     * MX endpoint: move one task up one place.
+     *
+     * @return void
+     */
+    public function move_up(): void {
+        $this->handle_move('up');
+    }
+
+    /**
+     * MX endpoint: move one task down one place.
+     *
+     * @return void
+     */
+    public function move_down(): void {
+        $this->handle_move('down');
+    }
+
+    /**
+     * Shared body of the two move endpoints.
+     *
+     * The record id is segment 3 and the current page number is segment 4.
+     * The page number is carried in the URL so the response can re-render the
+     * same slice of the list the user is looking at.
+     *
+     * The response body is the refreshed table partial.
+     *
+     * @param string $direction 'up' or 'down'
+     * @return void
+     */
+    private function handle_move(string $direction): void {
+        $this->trongate_security->make_sure_allowed();
+
+        // Performs the CSRF check and kills the request if the token is bad.
+        if (!$this->validation->run()) {
+            return;
+        }
+
+        $update_id = segment(3, 'int');
+
+        if ($update_id > 0) {
+            if ($direction === 'up') {
+                $this->model->move_up($update_id);
+            } else {
+                $this->model->move_down($update_id);
+            }
+        }
+
+        $page = max(1, segment(4, 'int'));
+
+        http_response_code(200);
+        $this->view('table', $this->get_table_data($page));
+    }
+
+    /**
+     * Everything the table partial needs, for one page of results.
+     *
+     * Shared by the manage page and the move endpoints so the swapped markup
+     * is identical to the markup that was already on screen.
+     *
+     * @param int $page Current page number
+     * @return array
+     */
+    private function get_table_data(int $page): array {
+        $page = max(1, $page);
+        $limit = $this->get_limit();
+        $offset = ($page - 1) * $limit;
+
+        $filters = $this->get_search_filters();
+        $search_query = $filters['search_query'];
+        $search_column = $filters['search_column'];
+        $search_active = ($search_query !== '');
+
+        if ($search_active) {
+            $total_rows = $this->model->count_search_results($search_query, $search_column);
+            $rows = $this->model->search_records($search_query, $search_column, $limit, $offset);
+        } else {
+            $total_rows = $this->model->count_all();
+            $rows = $this->model->fetch_records($limit, $offset);
+        }
+
+        $rows = $this->model->prepare_records_for_display($rows);
+        $bounds = $this->model->get_priority_bounds();
+
+        return [
+            'rows' => $rows,
+            'total_rows' => $total_rows,
+            'current_page' => $page,
+            'lowest_priority' => $bounds['min'],
+            'highest_priority' => $bounds['max'],
+            'csrf_token' => $this->get_csrf_token(),
+            'pagination_data' => $this->get_pagination_data($total_rows, $limit, $search_query, $search_column),
+            'per_page_options' => $this->per_page_options,
+            'selected_per_page' => $this->get_selected_per_page(),
+            'search_query' => $search_query,
+            'search_column' => $search_column,
+            'search_active' => $search_active
+        ];
+    }
+
+    /**
+     * Read and validate the active search filters.
+     *
+     * The manage page supplies filters through the query string; the move
+     * endpoints receive the same values in mx-vals POST data.
+     *
+     * @return array{search_query: string, search_column: string}
+     */
+    private function get_search_filters(): array {
+        $is_post = (REQUEST_TYPE === 'POST');
+        $raw_query = $is_post ? post('search_query', true) : ($_GET['search_query'] ?? '');
+        $raw_column = $is_post ? post('search_column', true) : ($_GET['search_column'] ?? '');
+
+        $search_query = is_string($raw_query) ? $raw_query : '';
+        $search_column = is_string($raw_column) ? $raw_column : '';
+
         $allowed_columns = $this->model->get_searchable_columns();
         if ($search_column !== '' && !in_array($search_column, $allowed_columns, true)) {
             $search_column = '';
         }
 
-        $search_active = ($search_query !== '');
-
-        if ($search_active) {
-            $total_rows = $this->model->count_search_results($search_query, $search_column);
-        } else {
-            $total_rows = $this->model->count_all();
-        }
-        
-        $limit = $this->get_limit();
-        $offset = $this->get_offset();
-
-        if ($search_active) {
-            $rows = $this->model->search_records($search_query, $search_column, $limit, $offset);
-        } else {
-            $rows = $this->model->fetch_records($limit, $offset);
-        }
-        $rows = $this->model->prepare_records_for_display($rows);
-
-        $data = [
-            'rows' => $rows,
-            'pagination_data' => $this->get_pagination_data($total_rows, $limit, $search_query, $search_column),
-            'view_module' => 'tasks',
-            'view_file' => 'manage',
-            'per_page_options' => $this->per_page_options,
-            'selected_per_page' => $this->get_selected_per_page()
+        return [
+            'search_query' => $search_query,
+            'search_column' => $search_column
         ];
+    }
 
-        $data['search_query'] = $search_query;
-        $data['search_column'] = $search_column;
-        $data['search_active'] = $search_active;
-        $this->templates->admin($data);
+    /**
+     * The session CSRF token, for non-form triggers.
+     *
+     * Forms get a hidden csrf_token input automatically from form_close().
+     * The arrows are not inside a form, so the token is handed to them
+     * through mx-vals instead. Same session key either way.
+     *
+     * @return string
+     */
+    private function get_csrf_token(): string {
+        if (!isset($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        }
+
+        return (string) $_SESSION['csrf_token'];
     }
 
     /**
@@ -209,13 +327,18 @@ class Tasks extends Trongate {
     /**
      * Handle task deletion after confirmation.
      *
-     * Verifies confirmation and deletes record from database.
-     * Includes safety checks to prevent unauthorized deletion.
+     * Verifies confirmation and deletes record from database while
+     * renumbering the remaining priorities.
      *
      * @return void
      */
     public function submit_delete(): void {
         $this->trongate_security->make_sure_allowed();
+
+        // Performs the CSRF check and kills the request if the token is bad.
+        if (!$this->validation->run()) {
+            return;
+        }
 
         $submit = post('submit', true);
 
@@ -274,8 +397,11 @@ class Tasks extends Trongate {
      */
     private function get_pagination_data(int $total_rows, int $limit, string $search_query = '', string $search_column = ''): array {
         $pagination_query = '';
-        if ($search_query !== '' && $search_column !== '') {
-            $pagination_query = 'search_query=' . urlencode($search_query) . '&search_column=' . urlencode($search_column);
+        if ($search_query !== '') {
+            $pagination_query = 'search_query=' . urlencode($search_query);
+            if ($search_column !== '') {
+                $pagination_query .= '&search_column=' . urlencode($search_column);
+            }
         }
 
         return [
@@ -344,16 +470,6 @@ class Tasks extends Trongate {
     }
 
     /**
-     * Calculate pagination offset based on page number.
-     *
-     * @return int Database offset for current page
-     */
-    private function get_offset(): int {
-        $page_num = segment(3, 'int');
-        return ($page_num > 1) ? ($page_num - 1) * $this->get_limit() : 0;
-    }
-
-    /**
      * Handle search form submission for filtering tasks.
      *
      * Preprocesses text parameters and triggers custom query filtering.
@@ -399,6 +515,4 @@ class Tasks extends Trongate {
         $data['view_file'] = 'search_modal';
         $this->view('search_modal', $data);
     }
-
-
 }

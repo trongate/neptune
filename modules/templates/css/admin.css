@@ -474,3 +474,31 @@ body.nav-open { overflow: hidden; }
   #admin-settings-dropdown { top: 35px; }
   .slide-nav, .nav-overlay { display: none !important; }
 }
+
+/* -------------------------------------------
+   Priority Ordering Controls
+------------------------------------------- */
+.priority-col { width: 7em; }
+.priority-cell { white-space: nowrap; }
+.priority-number { display: inline-block; min-width: 1.5em; font-weight: bold; }
+.priority-arrows { display: inline-flex; gap: 2px; vertical-align: middle; }
+
+/* The arrows are plain links holding nothing but a triangle. */
+.records-table td .priority-arrow {
+  display: inline-block;
+  padding: 0 2px;
+  font-size: 0.75em;
+  font-weight: normal;
+  line-height: 1;
+  text-decoration: none;
+  color: #000;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.records-table td .priority-arrow:hover,
+.records-table td .priority-arrow:focus-visible { color: #000; opacity: 0.6; }
+.records-table td .priority-arrow:focus-visible { outline: 2px solid #000; outline-offset: 1px; }
+
+/* End of the list: drawn, but not a link. */
+.records-table td .priority-arrow.is-off { opacity: 0.2; cursor: default; }
